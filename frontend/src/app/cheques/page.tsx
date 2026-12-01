@@ -570,6 +570,15 @@ function FinanciamientoFila({
               }}
             />
           ))}
+          {canWrite && (
+            <AgregarCuota
+              grupoId={g.id}
+              onSaved={() => {
+                mutate();
+                onChanged();
+              }}
+            />
+          )}
         </div>
       )}
     </div>
@@ -588,6 +597,7 @@ function CuotaFila({
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [editando, setEditando] = useState(false);
   const cobrado = c.status === 'COBRADO';
   // De qué chequera sale esta cuota (lo pidió la gerencia: ver dónde se cobra).
   const chequera = chequeras.find((q) => q.id === c.chequeraId)?.corto ?? null;
@@ -602,6 +612,21 @@ function CuotaFila({
     }
   }
 
+  // El editor REEMPLAZA la fila (no convive con ella): en celular una fila
+  // con inputs se desborda, así que los campos se apilan en una rejilla.
+  if (editando) {
+    return (
+      <EditarCuota
+        cheque={c}
+        onClose={() => setEditando(false)}
+        onSaved={() => {
+          setEditando(false);
+          onChanged();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex items-center gap-2 border-b border-surface-border py-2 text-xs last:border-b-0">
       <span className="w-6 shrink-0 text-ink-tertiary">{c.installment ?? '—'}</span>
@@ -613,6 +638,15 @@ function CuotaFila({
         {chequera && <span className="ml-1 text-[10px]">· {chequera}</span>}
       </span>
       <span className="w-[76px] shrink-0 text-right font-semibold">{formatCurrency(c.amount)}</span>
+      {canWrite && (
+        <button
+          onClick={() => setEditando(true)}
+          className="shrink-0 px-1.5 py-1 text-[10px] text-ink-tertiary hover:text-brand"
+          title="Corregir esta cuota"
+        >
+          ✏️
+        </button>
+      )}
       {canWrite ? (
         <button
           onClick={toggle}
@@ -626,6 +660,213 @@ function CuotaFila({
       ) : (
         <span className={`h-2 w-2 shrink-0 ${cobrado ? 'bg-ink-primary' : 'bg-brand'}`} />
       )}
+    </div>
+  );
+}
+
+/** Agregar una cuota que faltó al cargar el financiamiento. */
+function AgregarCuota({ grupoId, onSaved }: { grupoId: string; onSaved: () => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const [numero, setNumero] = useState('');
+  const [fecha, setFecha] = useState('');
+  const [monto, setMonto] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function guardar() {
+    if (!fecha) {
+      setErr('Pon la fecha de cobro');
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      // Sin `id` el backend la crea como cuota nueva del financiamiento.
+      await apiPatch(`/cheques/groups/${grupoId}`, {
+        cuotas: [{ number: numero.trim() || null, dueDate: fecha, amount: Number(monto) || 0 }],
+      });
+      setNumero('');
+      setFecha('');
+      setMonto('');
+      setAbierto(false);
+      onSaved();
+    } catch {
+      setErr('No se pudo agregar');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!abierto) {
+    return (
+      <button
+        onClick={() => setAbierto(true)}
+        className="mt-1 w-full border border-dashed border-surface-border py-2 text-[10px] font-bold uppercase tracking-[.06em] text-ink-tertiary hover:border-brand/60 hover:text-brand"
+      >
+        + Agregar cuota
+      </button>
+    );
+  }
+
+  return (
+    <div className="mt-1 border border-surface-border bg-surface px-2 py-2">
+      <div className="mb-1 text-[10px] font-bold uppercase tracking-[.06em] text-brand">
+        Cuota nueva
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <label className="text-[10px] uppercase tracking-[.06em] text-ink-secondary">
+          Nº cheque
+          <input
+            value={numero}
+            onChange={(e) => setNumero(e.target.value)}
+            maxLength={40}
+            className="input mt-0.5 w-full text-xs"
+            placeholder="—"
+          />
+        </label>
+        <label className="text-[10px] uppercase tracking-[.06em] text-ink-secondary">
+          Se cobra
+          <input
+            type="date"
+            value={fecha}
+            onChange={(e) => setFecha(e.target.value)}
+            className="input mt-0.5 w-full text-xs"
+          />
+        </label>
+        <label className="col-span-2 text-[10px] uppercase tracking-[.06em] text-ink-secondary sm:col-span-1">
+          Monto
+          <input
+            type="number"
+            step="any"
+            min="0"
+            value={monto}
+            onChange={(e) => setMonto(e.target.value)}
+            className="input mt-0.5 w-full text-right text-xs"
+          />
+        </label>
+      </div>
+      {err && <div className="mt-1 text-[11px] text-danger">{err}</div>}
+      <div className="mt-2 flex gap-2">
+        <button
+          onClick={guardar}
+          disabled={busy}
+          className="bg-brand px-3 py-1.5 text-[10px] font-bold uppercase text-white disabled:opacity-50"
+        >
+          {busy ? 'Agregando…' : 'Agregar'}
+        </button>
+        <button
+          onClick={() => setAbierto(false)}
+          className="border border-surface-border px-3 py-1.5 text-[10px] font-bold uppercase text-ink-secondary"
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Corregir una cuota mal registrada: nº de cheque, fecha de cobro y monto.
+ * Solo manda esos tres campos, así el estado y la fecha real de cobro de una
+ * cuota ya pagada no se tocan al arreglar un dato mal escrito.
+ */
+function EditarCuota({
+  cheque: c,
+  onClose,
+  onSaved,
+}: {
+  cheque: Cheque;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  // Las fechas vienen al mediodía UTC: hay que recortarlas o el input sale vacío.
+  const [numero, setNumero] = useState(c.number ?? '');
+  const [fecha, setFecha] = useState((c.dueDate ?? c.issueDate ?? '').slice(0, 10));
+  const [monto, setMonto] = useState(String(c.amount ?? ''));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const cobrado = c.status === 'COBRADO';
+
+  async function guardar() {
+    if (!fecha) {
+      setErr('Pon la fecha de cobro');
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiPatch(`/cheques/${c.id}`, {
+        number: numero.trim(),
+        issueDate: fecha,
+        dueDate: fecha,
+        amount: Number(monto) || 0,
+      });
+      onSaved();
+    } catch {
+      setErr('No se pudo guardar');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="border-b border-surface-border bg-surface px-1 py-2 last:border-b-0">
+      <div className="mb-1 text-[10px] font-bold uppercase tracking-[.06em] text-brand">
+        Cuota {c.installment ?? '—'}
+      </div>
+      {cobrado && (
+        <div className="mb-2 border border-surface-border bg-surface-muted/60 px-2 py-1 text-[11px] text-ink-secondary">
+          Esta cuota ya está cobrada. Si cambias el monto, cambian el saldo y lo pagado del
+          financiamiento.
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <label className="text-[10px] uppercase tracking-[.06em] text-ink-secondary">
+          Nº cheque
+          <input
+            value={numero}
+            onChange={(e) => setNumero(e.target.value)}
+            maxLength={40}
+            className="input mt-0.5 w-full text-xs"
+            placeholder="—"
+          />
+        </label>
+        <label className="text-[10px] uppercase tracking-[.06em] text-ink-secondary">
+          Se cobra
+          <input
+            type="date"
+            value={fecha}
+            onChange={(e) => setFecha(e.target.value)}
+            className="input mt-0.5 w-full text-xs"
+          />
+        </label>
+        <label className="col-span-2 text-[10px] uppercase tracking-[.06em] text-ink-secondary sm:col-span-1">
+          Monto
+          <input
+            type="number"
+            step="any"
+            min="0"
+            value={monto}
+            onChange={(e) => setMonto(e.target.value)}
+            className="input mt-0.5 w-full text-right text-xs"
+          />
+        </label>
+      </div>
+      {err && <div className="mt-1 text-[11px] text-danger">{err}</div>}
+      <div className="mt-2 flex gap-2">
+        <button
+          onClick={guardar}
+          disabled={busy}
+          className="bg-brand px-3 py-1.5 text-[10px] font-bold uppercase text-white disabled:opacity-50"
+        >
+          {busy ? 'Guardando…' : 'Guardar'}
+        </button>
+        <button
+          onClick={onClose}
+          className="border border-surface-border px-3 py-1.5 text-[10px] font-bold uppercase text-ink-secondary"
+        >
+          Cancelar
+        </button>
+      </div>
     </div>
   );
 }

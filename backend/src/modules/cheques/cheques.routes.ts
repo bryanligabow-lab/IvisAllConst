@@ -216,9 +216,11 @@ const groupSchema = z.object({
   notifyDayBefore: z.coerce.boolean().optional(),
   notifyOnDue: z.coerce.boolean().optional(),
   // Cuotas una por una (nº de cheque, fecha de cobro y monto editables).
+  // Con `id` se corrige una cuota existente; sin `id` se agrega una nueva.
   cuotas: z
     .array(
       z.object({
+        id: z.string().uuid().nullish(),
         number: z.string().max(40).nullish(),
         dueDate: calendarDateSchema,
         amount: z.coerce.number().nonnegative(),
@@ -251,6 +253,16 @@ chequesRouter.patch(
   validate(groupSchema.partial()),
   asyncHandler(async (req, res) => {
     return success(res, await ChequesService.updateGroup(req.params.id, req.body));
+  }),
+);
+
+// Renumera las cuotas 1..N por fecha (después de borrar una del medio).
+chequesRouter.post(
+  '/groups/:id/renumerar',
+  requirePermission(PERMISSIONS.CHEQUES_WRITE),
+  validate(idParamSchema, 'params'),
+  asyncHandler(async (req, res) => {
+    return success(res, await ChequesService.renumerarCuotas(req.params.id));
   }),
 );
 

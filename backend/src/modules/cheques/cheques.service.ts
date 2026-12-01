@@ -1,5 +1,5 @@
 import { prisma } from '../../config/database';
-import { NotFoundError } from '../../utils/errors';
+import { NotFoundError, BadRequestError } from '../../utils/errors';
 import { CHEQUERAS_SEED, bankToChequeraId } from './chequeras.data';
 
 export const CHEQUE_STATUSES = ['COBRADO', 'PENDIENTE', 'VENCIDO', 'ANULADO'] as const;
@@ -300,10 +300,13 @@ export class ChequesService {
   static async softDelete(id: string) {
     const existing = await prisma.cheque.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true },
+      select: { id: true, groupId: true },
     });
     if (!existing) throw new NotFoundError('Cheque no encontrado');
     await prisma.cheque.update({ where: { id }, data: { deletedAt: new Date() } });
+    // Si era una cuota de un financiamiento, las demás se renumeran solas:
+    // de lo contrario quedaría 1, 2, 4, 5… en la pantalla y en el Excel.
+    if (existing.groupId) await this.renumerarCuotas(existing.groupId);
   }
 
   // --- Financiamientos de maquinaria (grupos de cheques mensuales) ---
@@ -460,9 +463,62 @@ export class ChequesService {
     return this.getGroup(group.id);
   }
 
-  static async updateGroup(id: string, input: GroupNotifyInput & { name?: string; source?: string | null; notes?: string | null }) {
-    const g = await prisma.chequeGroup.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
+  /**
+   * Renumera las cuotas de un financiamiento de 1 a N por fecha de cobro.
+   * Hace falta después de borrar una cuota del medio: si no, quedan huecos
+   * (1,2,4,5…) y la lista se lee mal.
+   */
+  static async renumerarCuotas(groupId: string) {
+    const cheques = await prisma.cheque.findMany({
+      where: { groupId, deletedAt: null },
+      select: { id: true, dueDate: true, issueDate: true, installment: true },
+    });
+    const ordenadas = [...cheques].sort((a, b) => {
+      const ta = effectiveDue(a)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      const tb = effectiveDue(b)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      if (ta !== tb) return ta - tb;
+      return (a.installment ?? 0) - (b.installment ?? 0);
+    });
+    const cambios = ordenadas
+      .map((c, i) => ({ id: c.id, nueva: i + 1, actual: c.installment }))
+      .filter((c) => c.actual !== c.nueva);
+    if (cambios.length === 0) return { renumeradas: 0 };
+    await prisma.$transaction(
+      cambios.map((c) =>
+        prisma.cheque.update({ where: { id: c.id }, data: { installment: c.nueva } }),
+      ),
+    );
+    return { renumeradas: cambios.length };
+  }
+
+  /**
+   * Edita un financiamiento. Si vienen `cuotas`, se corrigen las que ya
+   * existen (por id) y se crean las que llegan sin id.
+   *
+   * A propósito NO borra cuotas: eliminar un cheque pasa por `DELETE
+   * /cheques/:id`, que exige el código de borrado. Si esto las borrara al
+   * quitarlas de la lista, se estaría saltando ese control.
+   *
+   * Al corregir una cuota solo se tocan número, fecha y monto: el estado y la
+   * fecha real de cobro quedan intactos, así arreglar un dato mal escrito no
+   * descuadra el histórico de lo ya cobrado.
+   */
+  static async updateGroup(
+    id: string,
+    input: GroupNotifyInput & {
+      name?: string;
+      source?: string | null;
+      notes?: string | null;
+      chequeraId?: string | null;
+      cuotas?: { id?: string | null; number?: string | null; dueDate: Date; amount: number }[] | null;
+    },
+  ) {
+    const g = await prisma.chequeGroup.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, name: true, source: true },
+    });
     if (!g) throw new NotFoundError('Financiamiento no encontrado');
+
     await prisma.chequeGroup.update({
       where: { id },
       data: {
@@ -472,6 +528,78 @@ export class ChequesService {
         ...avisosData(input),
       },
     });
+
+    // El nombre y la fuente quedaron estampados en cada cheque al crearlos
+    // (beneficiary/bank). Si no se arrastran, el filtro por banco, las cifras
+    // por chequera y el Excel seguirían mostrando el texto viejo.
+    const renombres: Record<string, unknown> = {};
+    if (input.name !== undefined && input.name.trim() !== g.name) {
+      renombres.beneficiary = input.name.trim();
+    }
+    if (input.source !== undefined && (input.source?.trim() || null) !== g.source) {
+      renombres.bank = input.source?.trim() || null;
+    }
+    if (input.chequeraId !== undefined) renombres.chequeraId = input.chequeraId;
+    if (Object.keys(renombres).length > 0) {
+      await prisma.cheque.updateMany({ where: { groupId: id, deletedAt: null }, data: renombres });
+    }
+
+    if (input.cuotas && input.cuotas.length > 0) {
+      const propias = await prisma.cheque.findMany({
+        where: { groupId: id, deletedAt: null },
+        select: { id: true, installment: true, chequeraId: true },
+        orderBy: { installment: 'asc' },
+      });
+      const idsPropias = new Set(propias.map((c) => c.id));
+      // Una cuota con id que NO es de este financiamiento no se toca: evita
+      // que un payload armado a mano edite cheques de otro grupo.
+      const ajenas = input.cuotas.filter((c) => c.id && !idsPropias.has(c.id));
+      if (ajenas.length > 0) {
+        throw new BadRequestError('Alguna de las cuotas no pertenece a este financiamiento');
+      }
+
+      const chequeraPorDefecto =
+        input.chequeraId ?? propias.find((c) => c.chequeraId)?.chequeraId ?? null;
+      let siguienteCuota = propias.reduce((max, c) => Math.max(max, c.installment ?? 0), 0);
+      const nombre = input.name?.trim() || g.name;
+      const fuente = input.source !== undefined ? input.source?.trim() || null : g.source;
+
+      const operaciones = input.cuotas.map((c) => {
+        if (c.id) {
+          return prisma.cheque.update({
+            where: { id: c.id },
+            data: {
+              number: (c.number ?? '').trim(),
+              // Las cuotas nacen con emisión = cobro; si solo se moviera la de
+              // cobro, la ficha del cheque mostraría una emisión que ya no cuadra.
+              issueDate: c.dueDate,
+              dueDate: c.dueDate,
+              amount: c.amount,
+              ...(input.chequeraId !== undefined ? { chequeraId: input.chequeraId } : {}),
+            },
+          });
+        }
+        siguienteCuota += 1;
+        return prisma.cheque.create({
+          data: {
+            issueDate: c.dueDate,
+            dueDate: c.dueDate,
+            number: (c.number ?? '').trim(),
+            beneficiary: nombre,
+            bank: fuente,
+            chequeraId: chequeraPorDefecto,
+            amount: c.amount,
+            status: 'PENDIENTE',
+            groupId: id,
+            installment: siguienteCuota,
+          },
+        });
+      });
+      await prisma.$transaction(operaciones);
+      // Tras agregar o corregir fechas, las cuotas quedan 1..N en orden.
+      await this.renumerarCuotas(id);
+    }
+
     return this.getGroup(id);
   }
 
