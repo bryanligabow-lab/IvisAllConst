@@ -39,3 +39,15 @@ export const requireDeleteCode: RequestHandler = asyncHandler(async (req, _res, 
   }
   next();
 });
+
+/**
+ * Pide el código de eliminación SOLO cuando la petición es destructiva.
+ * Sirve para rutas que casi siempre son inofensivas pero que, con cierta
+ * bandera, borran datos (p. ej. la importación de cheques con `replace`).
+ */
+export const requireDeleteCodeIf =
+  (esDestructiva: (req: Parameters<RequestHandler>[0]) => boolean): RequestHandler =>
+  (req, res, next) => {
+    if (!esDestructiva(req)) return next();
+    return (requireDeleteCode as RequestHandler)(req, res, next);
+  };

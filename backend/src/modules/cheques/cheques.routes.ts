@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { requirePermission } from '../../middleware/authorize';
-import { requireDeleteCode } from '../../middleware/requireDeleteCode';
+import { requireDeleteCode, requireDeleteCodeIf } from '../../middleware/requireDeleteCode';
 import { validate } from '../../middleware/validate';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { success } from '../../utils/apiResponse';
@@ -119,9 +119,13 @@ chequesRouter.post(
 );
 
 // Migración masiva del Excel (idempotente).
+// Con `replace:true` borra TODOS los cheques y TODOS los financiamientos antes
+// de recargar: eso es una destrucción total del módulo, así que pide el código
+// de eliminación igual que cualquier otro borrado del sistema.
 chequesRouter.post(
   '/import',
   requirePermission(PERMISSIONS.CHEQUES_WRITE),
+  requireDeleteCodeIf((req) => req.body?.replace === true),
   asyncHandler(async (req, res) => {
     return success(res, await ChequesService.bulkImport(req.body, req.user?.id));
   }),

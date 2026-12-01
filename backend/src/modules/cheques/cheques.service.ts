@@ -611,7 +611,10 @@ export class ChequesService {
     const g = await prisma.chequeGroup.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
     if (!g) throw new NotFoundError('Financiamiento no encontrado');
     await prisma.$transaction([
-      prisma.cheque.updateMany({ where: { groupId: id }, data: { deletedAt: new Date() } }),
+      prisma.cheque.updateMany({
+        where: { groupId: id, deletedAt: null },
+        data: { deletedAt: new Date() },
+      }),
       prisma.chequeGroup.update({ where: { id }, data: { deletedAt: new Date() } }),
     ]);
   }

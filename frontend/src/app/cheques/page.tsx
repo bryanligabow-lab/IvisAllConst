@@ -563,6 +563,7 @@ function FinanciamientoFila({
               key={c.id}
               cheque={c}
               chequeras={chequeras}
+              numerosHermanas={detalle.cheques.filter((o) => o.id !== c.id).map((o) => o.number)}
               canWrite={canWrite}
               onChanged={() => {
                 mutate();
@@ -588,11 +589,13 @@ function FinanciamientoFila({
 function CuotaFila({
   cheque: c,
   chequeras,
+  numerosHermanas,
   canWrite,
   onChanged,
 }: {
   cheque: Cheque;
   chequeras: Chequera[];
+  numerosHermanas: string[];
   canWrite: boolean;
   onChanged: () => void;
 }) {
@@ -618,6 +621,7 @@ function CuotaFila({
     return (
       <EditarCuota
         cheque={c}
+        numerosHermanas={numerosHermanas}
         onClose={() => setEditando(false)}
         onSaved={() => {
           setEditando(false);
@@ -678,12 +682,16 @@ function AgregarCuota({ grupoId, onSaved }: { grupoId: string; onSaved: () => vo
       setErr('Pon la fecha de cobro');
       return;
     }
+    if (monto.trim() === '' || !(Number(monto) > 0)) {
+      setErr('Pon el monto de la cuota');
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
       // Sin `id` el backend la crea como cuota nueva del financiamiento.
       await apiPatch(`/cheques/groups/${grupoId}`, {
-        cuotas: [{ number: numero.trim() || null, dueDate: fecha, amount: Number(monto) || 0 }],
+        cuotas: [{ number: numero.trim() || null, dueDate: fecha, amount: Number(monto) }],
       });
       setNumero('');
       setFecha('');
@@ -772,10 +780,12 @@ function AgregarCuota({ grupoId, onSaved }: { grupoId: string; onSaved: () => vo
  */
 function EditarCuota({
   cheque: c,
+  numerosHermanas,
   onClose,
   onSaved,
 }: {
   cheque: Cheque;
+  numerosHermanas: string[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -786,10 +796,23 @@ function EditarCuota({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const cobrado = c.status === 'COBRADO';
+  // Avisa (sin bloquear) si ese número ya lo tiene otra cuota del mismo
+  // financiamiento: fue justo el error que hubo que corregir a mano.
+  const repetido = numero.trim() !== '' && numerosHermanas.includes(numero.trim());
 
   async function guardar() {
     if (!fecha) {
       setErr('Pon la fecha de cobro');
+      return;
+    }
+    // Si se borra el monto para reescribirlo y se guarda a medias, la cuota
+    // quedaría en $0 y bajaría el saldo del financiamiento sin avisar.
+    if (monto.trim() === '' || !Number.isFinite(Number(monto))) {
+      setErr('Pon el monto de la cuota');
+      return;
+    }
+    if (Number(monto) <= 0) {
+      setErr('El monto tiene que ser mayor que cero');
       return;
     }
     setBusy(true);
@@ -799,7 +822,7 @@ function EditarCuota({
         number: numero.trim(),
         issueDate: fecha,
         dueDate: fecha,
-        amount: Number(monto) || 0,
+        amount: Number(monto),
       });
       onSaved();
     } catch {
@@ -851,6 +874,11 @@ function EditarCuota({
           />
         </label>
       </div>
+      {repetido && (
+        <div className="mt-1 text-[11px] text-warning">
+          Ojo: otra cuota de este financiamiento ya usa el cheque #{numero.trim()}.
+        </div>
+      )}
       {err && <div className="mt-1 text-[11px] text-danger">{err}</div>}
       <div className="mt-2 flex gap-2">
         <button
