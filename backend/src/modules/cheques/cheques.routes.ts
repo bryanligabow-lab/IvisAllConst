@@ -144,7 +144,7 @@ chequesRouter.patch(
   validate(idParamSchema, 'params'),
   validate(chequeBodySchema),
   asyncHandler(async (req, res) => {
-    return success(res, await ChequesService.update(req.params.id, req.body));
+    return success(res, await ChequesService.update(req.params.id, req.body, req.user?.id));
   }),
 );
 
@@ -252,17 +252,7 @@ chequesRouter.patch(
   validate(idParamSchema, 'params'),
   validate(groupSchema.partial()),
   asyncHandler(async (req, res) => {
-    return success(res, await ChequesService.updateGroup(req.params.id, req.body));
-  }),
-);
-
-// Renumera las cuotas 1..N por fecha (después de borrar una del medio).
-chequesRouter.post(
-  '/groups/:id/renumerar',
-  requirePermission(PERMISSIONS.CHEQUES_WRITE),
-  validate(idParamSchema, 'params'),
-  asyncHandler(async (req, res) => {
-    return success(res, await ChequesService.renumerarCuotas(req.params.id));
+    return success(res, await ChequesService.updateGroup(req.params.id, req.user?.id, req.body));
   }),
 );
 

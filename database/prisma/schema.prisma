@@ -1077,6 +1077,9 @@ model Cheque {
   groupId     String?   @map("group_id")
   installment Int?      @map("installment")   // nº de cuota dentro del financiamiento
   createdBy   String?   @map("created_by")
+  // Quién fue el último en corregirlo: los montos y fechas de un cheque ya
+  // cobrado se pueden editar, así que conviene dejar rastro.
+  updatedBy   String?   @map("updated_by")
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")

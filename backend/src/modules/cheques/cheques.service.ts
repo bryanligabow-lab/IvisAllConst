@@ -256,7 +256,7 @@ export class ChequesService {
     });
   }
 
-  static async update(id: string, input: ChequeInput) {
+  static async update(id: string, input: ChequeInput, userId?: string) {
     const existing = await prisma.cheque.findFirst({
       where: { id, deletedAt: null },
       select: { id: true },
@@ -276,6 +276,7 @@ export class ChequesService {
         ...(input.cashDate !== undefined ? { cashDate: input.cashDate } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+        updatedBy: userId ?? null,
       },
       select: chequeSelect,
     });
@@ -505,6 +506,7 @@ export class ChequesService {
    */
   static async updateGroup(
     id: string,
+    userId: string | undefined,
     input: GroupNotifyInput & {
       name?: string;
       source?: string | null;
@@ -569,6 +571,7 @@ export class ChequesService {
           return prisma.cheque.update({
             where: { id: c.id },
             data: {
+              updatedBy: userId ?? null,
               number: (c.number ?? '').trim(),
               // Las cuotas nacen con emisión = cobro; si solo se moviera la de
               // cobro, la ficha del cheque mostraría una emisión que ya no cuadra.
@@ -596,8 +599,9 @@ export class ChequesService {
         });
       });
       await prisma.$transaction(operaciones);
-      // Tras agregar o corregir fechas, las cuotas quedan 1..N en orden.
-      await this.renumerarCuotas(id);
+      // Solo si se AGREGÓ alguna cuota se renumera 1..N: corregir un dato no
+      // debe mover el número de las demás ("la cuota 7 sigue siendo la 7").
+      if (input.cuotas.some((c) => !c.id)) await this.renumerarCuotas(id);
     }
 
     return this.getGroup(id);
