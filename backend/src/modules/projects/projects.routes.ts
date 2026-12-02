@@ -12,6 +12,7 @@ import { PERMISSIONS } from '../../shared/constants/roles.constants';
 import { exportProjectsReport } from './projects.excel';
 import { prisma } from '../../config/database';
 import { success } from '../../utils/apiResponse';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 import { NotFoundError, UnauthorizedError, BadRequestError } from '../../utils/errors';
 
 export const projectsRouter = Router();
@@ -204,10 +205,12 @@ projectsRouter.get(
     });
     if (!doc) throw new NotFoundError('Documento no encontrado');
     res.setHeader('Content-Type', doc.mimeType);
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${encodeURIComponent(doc.filename)}"`,
-    );
+    // `encodeURIComponent` en el `filename=` hacía que el archivo bajara con
+    // el nombre literal percent-encoded ("Contrato Ampliaci%C3%B3n.pdf").
+    const punto = doc.filename.lastIndexOf('.');
+    const base = punto > 0 ? doc.filename.slice(0, punto) : doc.filename;
+    const ext = punto > 0 ? doc.filename.slice(punto + 1) : 'bin';
+    res.setHeader('Content-Disposition', attachmentHeader(base, ext, 'documento'));
     res.setHeader('Content-Length', String(doc.fileSize));
     res.send(Buffer.from(doc.data));
   }),

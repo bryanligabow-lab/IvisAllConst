@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from '../../config/database';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 import {
   chequesWhere,
   ordenarPorCercaniaAHoy,
@@ -163,13 +164,11 @@ export async function exportChequesExcel(res: Response, filtros: ChequeFilter = 
 
     const buffer = await wb.xlsx.writeBuffer();
     const hoy = new Date().toISOString().slice(0, 10);
-    // Excel/Windows no admiten estos caracteres en el nombre del archivo.
-    const nombre = `${titulo} ${hoy}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
-    res.setHeader('Content-Disposition', `attachment; filename="${nombre}.xlsx"`);
+    res.setHeader('Content-Disposition', attachmentHeader(`${titulo} ${hoy}`, 'xlsx', 'Cheques'));
     res.send(Buffer.from(buffer));
     return;
   }
@@ -196,6 +195,6 @@ export async function exportChequesExcel(res: Response, filtros: ChequeFilter = 
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader('Content-Disposition', `attachment; filename="Cheques CREACOM ${hoy}.xlsx"`);
+  res.setHeader('Content-Disposition', attachmentHeader(`Cheques CREACOM ${hoy}`, 'xlsx', 'Cheques'));
   res.send(Buffer.from(buffer));
 }

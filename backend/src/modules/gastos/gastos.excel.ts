@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from '../../config/database';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 import { NotFoundError } from '../../utils/errors';
 import { ERRORS } from '../../shared/constants/error-messages';
 
@@ -108,7 +109,7 @@ export async function exportGastosExcel(
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  const filename = `gastos-${project.code}-${new Date().toISOString().slice(0, 10)}.xlsx`;
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  const filename = `gastos-${project.code}-${new Date().toISOString().slice(0, 10)}`;
+  res.setHeader('Content-Disposition', attachmentHeader(filename, 'xlsx'));
   res.send(Buffer.from(buffer));
 }

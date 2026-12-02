@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { ProjectsService } from './projects.service';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 
 const RED = 'FFC73E2C';
 const RED_LIGHT = 'FFFCEDEA';
@@ -199,11 +200,11 @@ export async function exportProjectsReport(res: Response): Promise<void> {
 
   // ---------- Envío ----------
   const buffer = await wb.xlsx.writeBuffer();
-  const filename = `creacom-informe-proyectos-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const filename = `creacom-informe-proyectos-${new Date().toISOString().slice(0, 10)}`;
   res.setHeader(
     'Content-Type',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Disposition', attachmentHeader(filename, 'xlsx'));
   res.send(Buffer.from(buffer));
 }

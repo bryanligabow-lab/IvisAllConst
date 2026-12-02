@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import { prisma } from '../../config/database';
 import { NotFoundError } from '../../utils/errors';
 import { textoParaPdf } from '../../shared/utils/text.util';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 import {
   ETIQUETA_FRECUENCIA,
   esFrecuencia,
@@ -80,9 +81,15 @@ export async function exportRolDePagos(gastoId: string, res: Response): Promise<
     margin: 44,
     info: { Title: `Rol de pagos — ${emp?.fullName ?? ''}`, Author: 'CREACOM S.A.' },
   });
-  const nombreArchivo = `Rol de pagos - ${textoParaPdf(emp?.fullName ?? 'empleado')} - ${periodoLegible(d.period)}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${nombreArchivo.replace(/"/g, '')}"`);
+  res.setHeader(
+    'Content-Disposition',
+    attachmentHeader(
+      `Rol de pagos - ${emp?.fullName ?? 'empleado'} - ${periodoLegible(d.period)}`,
+      'pdf',
+      'Rol de pagos',
+    ),
+  );
   doc.pipe(res);
 
   const M = 44;

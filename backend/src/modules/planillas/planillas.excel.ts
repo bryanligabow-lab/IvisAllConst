@@ -6,6 +6,7 @@ import { prisma } from '../../config/database';
 import { NotFoundError } from '../../utils/errors';
 import { ERRORS } from '../../shared/constants/error-messages';
 import { limpiarTexto } from '../../shared/utils/text.util';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 
 const RED = 'FFC73E2C';
 const WHITE = 'FFFFFFFF';
@@ -315,9 +316,15 @@ export async function exportPlanillaExcel(planillaId: string, res: Response): Pr
   agregar('Saldo por planillar', contrato - Number(planilla.totalAccumulated), true);
 
   // ---------- Envío ----------
-  const filename = `Planilla ${planilla.number} - ${limpiarTexto(p.name) || p.code}.xlsx`;
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader(
+    'Content-Disposition',
+    attachmentHeader(
+      `Planilla ${planilla.number} - ${limpiarTexto(p.name) || p.code}`,
+      'xlsx',
+      `Planilla ${planilla.number}`,
+    ),
+  );
   await wb.xlsx.write(res);
   res.end();
 }

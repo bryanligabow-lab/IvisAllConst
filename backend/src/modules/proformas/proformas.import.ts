@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { limpiarTexto } from '../../shared/utils/text.util';
+import { attachmentHeader } from '../../shared/utils/attachment.util';
 
 /**
  * Carga de rubros desde un archivo (Excel o CSV) para no tener que teclear
@@ -314,7 +315,7 @@ export async function exportImportTemplate(res: Response): Promise<void> {
   }
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', 'attachment; filename="Plantilla de rubros - CREACOM.xlsx"');
+  res.setHeader('Content-Disposition', attachmentHeader('Plantilla de rubros - CREACOM', 'xlsx'));
   await wb.xlsx.write(res);
   res.end();
 }
