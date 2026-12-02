@@ -1,6 +1,11 @@
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from '../../config/database';
+import {
+  chequesWhere,
+  ordenarPorCercaniaAHoy,
+  type ChequeFilter,
+} from './cheques.service';
 
 const RED = 'FFC73E2C';
 const WHITE = 'FFFFFFFF';
@@ -18,24 +23,42 @@ function soloFecha(d: Date | null): string {
   return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}/${x.getUTCFullYear()}`;
 }
 
+const ESTADO_PLURAL: Record<string, string> = {
+  COBRADO: 'cobrados',
+  PENDIENTE: 'pendientes',
+  VENCIDO: 'vencidos',
+  ANULADO: 'anulados',
+};
+
+/** ¿La petición trae algún filtro de la pantalla de cheques? */
+function hayFiltros(f: ChequeFilter): boolean {
+  return Boolean(f.status || f.chequeraId || f.bank || f.q || f.from || f.to);
+}
+
 /**
- * Libro de cheques: una hoja por chequera con todos sus cheques (número,
- * emisión, cobro, beneficiario, monto, estado, financiamiento y observaciones),
- * más una hoja "TODOS" para buscar en conjunto.
+ * Libro de cheques en Excel.
+ *
+ * Sin filtros: una hoja por chequera + una hoja "TODOS" (es el botón de la
+ * pestaña Cuentas). Con filtros: UNA sola hoja con exactamente los cheques
+ * que se están viendo en pantalla — misma selección y mismo orden, porque
+ * comparte `chequesWhere`/`ordenarPorCercaniaAHoy` con la lista.
  */
-export async function exportChequesExcel(res: Response): Promise<void> {
+export async function exportChequesExcel(res: Response, filtros: ChequeFilter = {}): Promise<void> {
+  const filtrado = hayFiltros(filtros);
   const [chequeras, cheques] = await Promise.all([
     prisma.chequera.findMany({ where: { deletedAt: null }, orderBy: { orderIndex: 'asc' } }),
     prisma.cheque.findMany({
-      where: { deletedAt: null },
+      where: filtrado ? chequesWhere(filtros) : { deletedAt: null },
       include: { group: { select: { name: true } } },
     }),
   ]);
 
-  // Más reciente primero dentro de cada hoja.
+  // Más reciente primero dentro de cada hoja (en el libro completo).
   const fechaOrden = (c: (typeof cheques)[number]) =>
     (c.dueDate ?? c.issueDate ?? c.cashDate)?.getTime() ?? 0;
-  const ordenados = [...cheques].sort((a, b) => fechaOrden(b) - fechaOrden(a));
+  const ordenados = filtrado
+    ? ordenarPorCercaniaAHoy(cheques)
+    : [...cheques].sort((a, b) => fechaOrden(b) - fechaOrden(a));
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'CREACOM S.A.';
@@ -115,6 +138,41 @@ export async function exportChequesExcel(res: Response): Promise<void> {
     // Filtro por columna para poder buscar dentro de la hoja.
     sheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: Math.max(3, fila - 1), column: columnas.length } };
   };
+
+  // ---- Con filtros: una sola hoja con lo que está viendo la persona ----
+  if (filtrado) {
+    const libreta = filtros.chequeraId
+      ? chequeras.find((q) => q.id === filtros.chequeraId)
+      : undefined;
+    const partes: string[] = [];
+    partes.push(
+      filtros.status ? `Cheques ${ESTADO_PLURAL[filtros.status] ?? filtros.status}` : 'Cheques',
+    );
+    if (libreta) partes.push(libreta.corto);
+    else if (filtros.bank) partes.push(filtros.bank);
+    if (filtros.q) partes.push(`búsqueda "${filtros.q}"`);
+    if (filtros.from || filtros.to) {
+      partes.push(`del ${filtros.from ?? '…'} al ${filtros.to ?? '…'}`);
+    }
+    const titulo = partes.join(' · ');
+    armarHoja(
+      libreta ? libreta.corto : 'Cheques',
+      ordenados,
+      `${titulo} — ${ordenados.length} ${ordenados.length === 1 ? 'cheque' : 'cheques'}`,
+    );
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const hoy = new Date().toISOString().slice(0, 10);
+    // Excel/Windows no admiten estos caracteres en el nombre del archivo.
+    const nombre = `${titulo} ${hoy}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}.xlsx"`);
+    res.send(Buffer.from(buffer));
+    return;
+  }
 
   // Una hoja por chequera (solo las que tienen cheques).
   for (const q of chequeras) {

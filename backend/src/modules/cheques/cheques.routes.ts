@@ -184,8 +184,9 @@ chequesRouter.delete(
 chequesRouter.get(
   '/export',
   requirePermission(PERMISSIONS.CHEQUES_READ),
-  asyncHandler(async (_req, res) => {
-    await exportChequesExcel(res);
+  asyncHandler(async (req, res) => {
+    // Los mismos filtros que la lista: así el Excel trae lo que se ve.
+    await exportChequesExcel(res, req.query as Record<string, string>);
   }),
 );
 

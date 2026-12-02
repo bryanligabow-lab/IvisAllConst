@@ -73,6 +73,77 @@ interface ChequeInput {
   installment?: number | null;
 }
 
+/** Los filtros de la pantalla de cheques (y del Excel que la exporta). */
+export interface ChequeFilter {
+  status?: string;
+  bank?: string;
+  q?: string;
+  scope?: string; // 'registro' (default, groupId null) | 'all'
+  chequeraId?: string;
+  from?: string; // rango por fecha de cobro (calendario)
+  to?: string;
+}
+
+/**
+ * Traduce los filtros de la pantalla al `where` de Prisma. Lo usan la lista y
+ * la exportación a Excel: así el archivo trae EXACTAMENTE lo que se ve.
+ */
+export function chequesWhere(filter: ChequeFilter): Record<string, unknown> {
+  const where: Record<string, unknown> = { deletedAt: null };
+  if (filter.scope !== 'all') where.groupId = null;
+  if (filter.status) where.status = filter.status;
+  if (filter.bank) where.bank = filter.bank;
+  if (filter.chequeraId) where.chequeraId = filter.chequeraId;
+  if (filter.q) {
+    where.OR = [
+      { beneficiary: { contains: filter.q, mode: 'insensitive' } },
+      { number: { contains: filter.q, mode: 'insensitive' } },
+      { notes: { contains: filter.q, mode: 'insensitive' } },
+    ];
+  }
+  // El rango mira la fecha de cobro esperada (dueDate) o, si no hay, la de emisión.
+  if (filter.from || filter.to) {
+    const range: Record<string, Date> = {};
+    if (filter.from) {
+      const desde = new Date(filter.from);
+      desde.setUTCHours(0, 0, 0, 0);
+      range.gte = desde;
+    }
+    if (filter.to) {
+      // Hasta el FINAL del último día: las fechas se guardan al mediodía UTC,
+      // así que un `lte` a medianoche dejaba fuera los cheques de ese día.
+      const hasta = new Date(filter.to);
+      hasta.setUTCHours(23, 59, 59, 999);
+      range.lte = hasta;
+    }
+    where.AND = [{ OR: [{ dueDate: range }, { dueDate: null, issueDate: range }] }];
+  }
+  return where;
+}
+
+/**
+ * Orden: la fecha MÁS PRÓXIMA a hoy primero. Con esta única regla, los
+ * pendientes salen del que se cobra antes al que se cobra después, y los
+ * cobrados del último cobrado hacia atrás. Los que no tienen fecha, al final.
+ */
+export function ordenarPorCercaniaAHoy<
+  T extends { status: string; cashDate?: Date | null; dueDate?: Date | null; issueDate?: Date | null },
+>(items: T[]): T[] {
+  const hoy = startOfToday();
+  const distancia = (c: T) => {
+    const d = c.status === 'COBRADO' ? (c.cashDate ?? effectiveDue(c)) : effectiveDue(c);
+    return d ? Math.abs(new Date(d).getTime() - hoy) : null;
+  };
+  return [...items].sort((a, b) => {
+    const da = distancia(a);
+    const db = distancia(b);
+    if (da === null && db === null) return 0;
+    if (da === null) return 1;
+    if (db === null) return -1;
+    return da - db;
+  });
+}
+
 export class ChequesService {
   // KPIs + próximos a cobrar (la "notificación" del panel).
   static async overview(days = 15) {
@@ -146,61 +217,12 @@ export class ChequesService {
     };
   }
 
-  static async list(filter: {
-    status?: string;
-    bank?: string;
-    q?: string;
-    scope?: string; // 'registro' (default, groupId null) | 'all'
-    chequeraId?: string;
-    from?: string; // rango por fecha de cobro (calendario)
-    to?: string;
-  }) {
-    const where: Record<string, unknown> = { deletedAt: null };
-    if (filter.scope !== 'all') where.groupId = null;
-    if (filter.status) where.status = filter.status;
-    if (filter.bank) where.bank = filter.bank;
-    if (filter.chequeraId) where.chequeraId = filter.chequeraId;
-    if (filter.q) {
-      where.OR = [
-        { beneficiary: { contains: filter.q, mode: 'insensitive' } },
-        { number: { contains: filter.q, mode: 'insensitive' } },
-        { notes: { contains: filter.q, mode: 'insensitive' } },
-      ];
-    }
-    // El rango mira la fecha de cobro esperada (dueDate) o, si no hay, la de emisión.
-    if (filter.from || filter.to) {
-      const range: Record<string, Date> = {};
-      if (filter.from) {
-        const desde = new Date(filter.from);
-        desde.setUTCHours(0, 0, 0, 0);
-        range.gte = desde;
-      }
-      if (filter.to) {
-        // Hasta el FINAL del último día: las fechas se guardan al mediodía UTC,
-        // así que un `lte` a medianoche dejaba fuera los cheques de ese día.
-        const hasta = new Date(filter.to);
-        hasta.setUTCHours(23, 59, 59, 999);
-        range.lte = hasta;
-      }
-      where.AND = [{ OR: [{ dueDate: range }, { dueDate: null, issueDate: range }] }];
-    }
-    const items = await prisma.cheque.findMany({ where, select: chequeSelect });
-    // Orden: la fecha MÁS PRÓXIMA a hoy primero. Con esta única regla, los
-    // pendientes salen del que se cobra antes al que se cobra después, y los
-    // cobrados del último cobrado hacia atrás. Los que no tienen fecha, al final.
-    const hoy = startOfToday();
-    const distancia = (c: (typeof items)[number]) => {
-      const d = c.status === 'COBRADO' ? (c.cashDate ?? effectiveDue(c)) : effectiveDue(c);
-      return d ? Math.abs(new Date(d).getTime() - hoy) : null;
-    };
-    return items.sort((a, b) => {
-      const da = distancia(a);
-      const db = distancia(b);
-      if (da === null && db === null) return 0;
-      if (da === null) return 1;
-      if (db === null) return -1;
-      return da - db;
+  static async list(filter: ChequeFilter) {
+    const items = await prisma.cheque.findMany({
+      where: chequesWhere(filter),
+      select: chequeSelect,
     });
+    return ordenarPorCercaniaAHoy(items);
   }
 
   /**

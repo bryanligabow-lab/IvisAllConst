@@ -11,6 +11,7 @@ import { CuentasTab } from '@/components/cheques/CuentasTab';
 import { ChequeDetalle } from '@/components/cheques/ChequeDetalle';
 import { AvisosField } from '@/components/cheques/AvisosField';
 import { apiGet, apiPost, apiPatch } from '@/lib/api';
+import { descargarArchivo } from '@/lib/descargarArchivo';
 import { formatCurrency, formatCalendarDate } from '@/lib/format';
 import { useAuthStore } from '@/stores/authStore';
 import type {
@@ -187,6 +188,8 @@ function ChequesTab({
   const [filtro, setFiltro] = useState<ChequeStatus | 'ALL'>('PENDIENTE');
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(25);
+  const [bajando, setBajando] = useState(false);
+  const [errorBajada, setErrorBajada] = useState<string | null>(null);
 
   const params = new URLSearchParams({ scope: 'all' });
   if (filtro !== 'ALL') params.set('status', filtro);
@@ -197,6 +200,19 @@ function ChequesTab({
   const lista = data ?? [];
   const total = lista.reduce((s, c) => s + c.amount, 0);
   const chequeraSel = chequeras.find((c) => c.id === chequeraId);
+
+  /** Baja a Excel exactamente lo que está filtrado en pantalla. */
+  async function descargarExcel() {
+    setBajando(true);
+    setErrorBajada(null);
+    try {
+      await descargarArchivo(`/cheques/export?${params}`, 'Cheques CREACOM.xlsx');
+    } catch {
+      setErrorBajada('No se pudo generar el Excel. Intenta de nuevo.');
+    } finally {
+      setBajando(false);
+    }
+  }
 
   return (
     <div>
@@ -238,12 +254,25 @@ function ChequesTab({
         </select>
       </div>
 
-      <div className="mt-2 flex items-center justify-between border-b border-surface-border py-2 text-[11px] text-ink-secondary">
+      <div className="mt-2 flex items-center justify-between gap-2 border-b border-surface-border py-2 text-[11px] text-ink-secondary">
         <span>
           {lista.length} cheques{chequeraSel ? ` · ${chequeraSel.corto}` : ''}
         </span>
-        <span>Total {formatCurrency(total)}</span>
+        <div className="flex items-center gap-2">
+          <span>Total {formatCurrency(total)}</span>
+          <button
+            onClick={descargarExcel}
+            disabled={bajando || lista.length === 0}
+            className="border border-surface-border px-2 py-1 text-[10px] font-bold uppercase tracking-[.04em] text-ink-secondary hover:border-brand/60 hover:text-brand disabled:opacity-50"
+            title="Bajar a Excel lo que estás viendo"
+          >
+            {bajando ? '…' : '⬇ Excel'}
+          </button>
+        </div>
       </div>
+      {errorBajada && (
+        <div className="mt-1 bg-danger-soft px-2 py-1 text-[11px] text-danger">{errorBajada}</div>
+      )}
 
       {isLoading && <div className="py-4 text-sm text-ink-secondary">Cargando…</div>}
       {!isLoading && lista.length === 0 && (
